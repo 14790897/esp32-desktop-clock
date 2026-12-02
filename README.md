@@ -13,7 +13,7 @@
 - **大号数字表盘** —— `HH:MM` 自适应缩放铺满屏宽，下方是秒和日期
 - **中文定时提醒** —— 到点整屏显示提醒语，默认 11:59 提醒吃饭、17:59 提醒下班
 - **BOOT 键播 GIF** —— 按一下播一遍，播完自动回到时钟
-- **Claude 状态灯** —— 顶部一个彩色圆点表示 Claude 的状态：黄 工作中 / 绿 完成 / 红 出错 / 灰 还没跑过
+- **Claude 状态灯** —— 顶部一个彩色圆点表示 Claude 的状态：灰 还没跑过 / 黄 工作中 / **蓝 子 agent 或工作流运行中** / 绿 完成 / 红 出错
   - 字幕文字仍在后台照常接收（BLE 的 STATUS 里能读到），但**不画出来**。想恢复文字回显，把 `src/main.cpp` 里的 `kShowTickerText` 改成 `true`
 - **屏幕旋转可配** —— 改 `platformio.ini` 里的 `SCREEN_ROTATION` 即可
 
@@ -186,9 +186,21 @@ CMD 负载是 `[opcode][body]`：
 
 ## Claude 状态灯（可选）
 
-原理是 Claude Code 的 `MessageDisplay` 钩子在回答流式输出时**逐批**触发，脚本把新增文字发给守护进程，后者经 BLE 送到时钟。**设备收到文字就把状态置为「工作中」，`Stop` 时置为「完成」** —— 顶部那个圆点因此能实时反映 Claude 在不在干活。
+原理是 Claude Code 的钩子在几种时刻通知脚本，脚本再经 BLE 告诉设备：
 
-文字本身默认**不显示**（只剩状态灯）。想看到文字，把 `src/main.cpp` 里的 `kShowTickerText` 改成 `true` 重新烧录。
+| 钩子 | 作用 |
+|---|---|
+| `MessageDisplay` | 流式输出逐批触发，送文字（设备收到文字就置「工作中」） |
+| `PreToolUse` | 每次工具调用。拉起 `Agent`/`Task`/`Workflow` 时置「子 agent 运行中」（蓝） |
+| `PostToolUse` | 子 agent 结束时减计数，回到「工作中」 |
+| `Stop` | 一轮结束 → 完成（绿）。**但后台还有工作流在跑时保持蓝色**，不能误导成收工 |
+| `StopFailure` | 出错（红） |
+
+**为什么需要 Pre/PostToolUse**：`Workflow` 或 `Agent` 跑起来之后主会话既没有输出流、也不会立刻 Stop，光靠原来那三个钩子，屏幕会一直停在旧状态 —— 20 分钟的审计看起来像「早就干完了」。
+
+子 agent 内部自己调工具也会触发 `PreToolUse`，所以脚本会记一个**每会话的子 agent 计数**（`%TEMP%\claude-clock-agents-<hash>`）：计数大于 0 时普通工具调用不会把蓝色冲成黄色。
+
+文字默认**不显示**（只剩状态灯）。想看到文字，把 `src/main.cpp` 里的 `kShowTickerText` 改成 `true` 重新烧录。
 
 ### 启用步骤
 

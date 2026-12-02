@@ -47,8 +47,16 @@ def test_追加会把状态推成_working(clock, setup_session):
 
 
 def test_状态取值(clock, setup_session):
+    """s（子 agent 运行中）是单独一档 —— 工作流跑起来时主会话没有输出流，
+    不单独表示的话屏幕会一直停在旧状态，看着像收工了。
+    """
     clock.session(setup_session)
-    for value, expected in (("w", "working"), ("d", "done"), ("f", "failed")):
+    for value, expected in (
+        ("w", "working"),
+        ("s", "subagent"),
+        ("d", "done"),
+        ("f", "failed"),
+    ):
         clock.state(value)
         assert clock.status()["state"] == expected
 

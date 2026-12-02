@@ -21,6 +21,7 @@
 守护进程没跑时连接会立刻失败，这时按熔断逻辑跳过，不拖慢对话。
 """
 
+import hashlib
 import json
 import os
 import socket
@@ -90,6 +91,37 @@ def tail(text: str, limit: int) -> str:
     return "…" + text[-(limit - 1):]
 
 
+def agent_counter_path(sid: str) -> str:
+    """一个会话的子 agent 计数文件。
+
+    为什么要记数：Workflow / Agent 这类工具跑起来之后，主会话既没有输出流、
+    也不会立刻 Stop，状态就卡在上一个值 —— 屏幕上看着像「干完了」。
+    用 PreToolUse / PostToolUse 一进一出地数，才知道还有几个在跑。
+    """
+    digest = hashlib.sha1(sid.encode("utf-8")).hexdigest()[:12]
+    return os.path.join(tempfile.gettempdir(), f"claude-clock-agents-{digest}")
+
+
+def bump_agents(sid: str, delta: int) -> int:
+    path = agent_counter_path(sid)
+    try:
+        with open(path, encoding="utf-8") as f:
+            n = int(f.read().strip() or "0")
+    except (OSError, ValueError):
+        n = 0
+    n = max(0, n + delta)
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(str(n))
+    except OSError:
+        pass
+    return n
+
+
+# 会拉起子 agent / 工作流的工具。名字在不同版本里叫法不同，都算上。
+AGENT_TOOLS = {"Agent", "Task", "Workflow"}
+
+
 def main() -> None:
     try:
         payload = json.load(sys.stdin)
@@ -106,12 +138,29 @@ def main() -> None:
     # 每条命令前都带上会话标识（空则省略）。钩子不记状态，设备自己判断变没变。
     prefix = [f"I{sid}"] if sid else []
 
+    tool = payload.get("tool_name") or ""
+    is_agent_tool = tool in AGENT_TOOLS
+
     if event == "MessageDisplay":
         # 逐批追加，不截断 —— 设备端自己会丢掉超出缓冲的老内容。
         # 设备收到文字就认为「正在工作」，所以不需要单独的开工信号。
         delta = flatten(payload.get("delta") or "")
         if delta:
             send(*prefix, "A" + delta)
+
+    elif event == "PreToolUse":
+        if is_agent_tool:
+            # 子 agent 开跑：蓝色。子 agent 内部的工具调用也会触发 PreToolUse，
+            # 但下面那条「计数为 0 才置 working」保证了它们不会把蓝色冲掉。
+            bump_agents(sid, +1)
+            send(*prefix, "Ss")
+        elif bump_agents(sid, 0) == 0:
+            send(*prefix, "Sw")
+
+    elif event == "PostToolUse":
+        if is_agent_tool:
+            remaining = bump_agents(sid, -1)
+            send(*prefix, "Ss" if remaining > 0 else "Sw")
 
     elif event == "Stop":
         # 流式过程中已经追加过了，这里用完整文本兜底替换一次，
@@ -120,7 +169,8 @@ def main() -> None:
         lines = list(prefix)
         if text:
             lines.append("R" + tail(text, MAX_CHARS))
-        lines.append("Sd")
+        # 后台还有工作流在跑时不能标完成 —— 那会让屏幕显示绿色，看着像收工了
+        lines.append("Ss" if bump_agents(sid, 0) > 0 else "Sd")
         send(*lines)
 
     elif event == "StopFailure":

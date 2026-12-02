@@ -120,18 +120,23 @@ constexpr bool kShowTickerText = false;
 // 状态圆点半径。行高 50，18px 半径 = 36px 直径，上下各留 7px。
 constexpr int kStatusDotRadius = 18;
 constexpr uint16_t COL_BUSY = 0xFD20;   // 工作中：琥珀
+constexpr uint16_t COL_SUBAGENT = 0x04BF;  // 子 agent / 工作流运行中：蓝
 constexpr uint16_t COL_DONE = 0x07E0;   // 已完成：绿
 constexpr uint16_t COL_FAIL = 0xF800;   // 出错中断：红
 constexpr uint16_t COL_IDLE = 0x8410;   // 还没有过输出：灰
 
-// 字幕颜色直接反映 Claude 的状态，扫一眼就知道它是在干活还是干完了
-enum class ClaudeState : uint8_t { Idle, Working, Done, Failed };
+// 字幕颜色直接反映 Claude 的状态，扫一眼就知道它是在干活还是干完了。
+// Subagent 单独一色是因为：子 agent / 工作流跑起来之后主会话没有输出流，
+// 既不会触发 MessageDisplay，也不会马上 Stop —— 不区分的话屏幕会一直停在
+// 上一个状态，看着像「干完了」。
+enum class ClaudeState : uint8_t { Idle, Working, Subagent, Done, Failed };
 
 volatile ClaudeState gClaudeState = ClaudeState::Idle;
 
 uint16_t claudeColor() {
   switch (gClaudeState) {
     case ClaudeState::Working: return COL_BUSY;
+    case ClaudeState::Subagent: return COL_SUBAGENT;
     case ClaudeState::Done: return COL_DONE;
     case ClaudeState::Failed: return COL_FAIL;
     default: return COL_IDLE;
@@ -550,8 +555,9 @@ void bleOnStyle(char c) {
 }
 
 void bleOnState(char c) {
-  ClaudeState st = ClaudeState::Done;  // 和原来的 HTTP /state 保持一致：认不出的值算完成
+  ClaudeState st = ClaudeState::Done;  // 认不出的值算完成，和以前的行为一致
   if (c == 'w') st = ClaudeState::Working;
+  else if (c == 's') st = ClaudeState::Subagent;
   else if (c == 'f') st = ClaudeState::Failed;
 
   if (xSemaphoreTake(gTickerLock, pdMS_TO_TICKS(50)) == pdTRUE) {
@@ -578,6 +584,7 @@ void bleOnTime(uint32_t epoch) {
 const char* claudeStateName(ClaudeState s) {
   switch (s) {
     case ClaudeState::Working: return "working";
+    case ClaudeState::Subagent: return "subagent";
     case ClaudeState::Done: return "done";
     case ClaudeState::Failed: return "failed";
     default: return "idle";
