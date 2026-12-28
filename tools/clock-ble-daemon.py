@@ -173,7 +173,6 @@ class ClockLink:
 
 async def serve_client(link: ClockLink, reader: asyncio.StreamReader,
                        writer: asyncio.StreamWriter) -> None:
-    peer = writer.get_extra_info("peername")
     try:
         while True:
             line = await reader.readline()
@@ -189,7 +188,8 @@ async def serve_client(link: ClockLink, reader: asyncio.StreamReader,
         pass
     finally:
         writer.close()
-        log(f"客户端断开 {peer}")
+        # 不记「客户端断开」：PreToolUse 现在每次工具调用都会连一下，记了就是
+        # 每天几十万行，日志很快涨到 20MB+。
 
 
 async def time_pusher(link: ClockLink) -> None:

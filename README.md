@@ -118,11 +118,31 @@ python tools/clock-ble-daemon.py
 
 ### 开机自启
 
-开机自启指向的是**看门狗** `tools/clock-ble-watchdog.py`，由它来管守护进程：
+开机自启指向的是**看门狗** `tools/clock-ble-watchdog.py`，由它来管守护进程。
 
+**用计划任务（登录时触发）而不是启动文件夹。** 因为启动文件夹是靠 Explorer 在登录时
+拉起的 —— Explorer 一崩那一步就跳过了，不会补跑。实测踩过：机器异常重启，登录时
+Explorer.EXE 连崩两次，之后时钟就再也连不上了（日志停在重启前，没有任何报错）。
+
+创建（当前用户即可，不用管理员）：
+
+```powershell
+$pythonw = "C:\Users\Intership003\.platformio\penv\Scripts\pythonw.exe"
+$script  = "C:\git-program\esp32-clock\tools\clock-ble-watchdog.py"
+Register-ScheduledTask -TaskName "ESP32 clock BLE watchdog" `
+  -Action (New-ScheduledTaskAction -Execute $pythonw -Argument ('"' + $script + '"') `
+          -WorkingDirectory "C:\git-program\esp32-clock") `
+  -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME) `
+  -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+          -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew) `
+  -Description "ESP32 desktop clock - keep the BLE daemon alive" -Force
 ```
-Win+R → shell:startup → 新建快捷方式，目标：
-pythonw.exe "C:\git-program\esp32-clock\tools\clock-ble-watchdog.py"
+
+看一眼 / 手动触发：
+
+```powershell
+Get-ScheduledTask -TaskName "ESP32 clock BLE watchdog"
+Start-ScheduledTask -TaskName "ESP32 clock BLE watchdog"
 ```
 
 看门狗每 10 秒查一次，两个条件都算异常、都会重启守护进程：
@@ -130,7 +150,10 @@ pythonw.exe "C:\git-program\esp32-clock\tools\clock-ble-watchdog.py"
 - 子进程退出了
 - 子进程活着但 `127.0.0.1:8765` 没人监听（卡死）
 
-> 加它是有原因的：守护进程曾经在没有任何征兆的情况下退出过，而 `pythonw.exe`
+另外它**只允许一个实例**（占 `127.0.0.1:8766` 当锁）—— 两个看门狗会各起一个守护进程
+抢 8765，还会互相把对方当「守护进程挂了」来回杀。
+
+> 加看门狗是有原因的：守护进程曾经在没有任何征兆的情况下退出过，而 `pythonw.exe`
 > 下 `sys.stderr` 是 `None`，异常堆栈直接丢掉，日志停在「已推送时间」看不出任何
 > 东西 —— 只能靠人发现「钟不走了」。现在两层都会把异常写进
 > `%TEMP%\clock-ble-daemon.log`（看门狗的行带 `[watchdog]` 前缀）。

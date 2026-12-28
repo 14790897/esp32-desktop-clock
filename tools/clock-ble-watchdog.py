@@ -31,6 +31,22 @@ DEAD_CHECKS = 3
 
 LOG_PATH = os.path.join(tempfile.gettempdir(), "clock-ble-daemon.log")
 
+# 单实例互斥用的端口。两个看门狗同时跑会各起一个守护进程抢 8765，还会互相
+# 把对方当「守护进程挂了」来回杀。
+GUARD_PORT = 8766
+
+
+def acquire_single_instance():
+    """占一个本地端口当互斥锁。进程退出端口就释放，不用清理。"""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", GUARD_PORT))
+        s.listen(1)
+    except OSError:
+        s.close()
+        return None
+    return s
+
 
 def log(msg: str) -> None:
     line = f"{time.strftime('%H:%M:%S')} [watchdog] {msg}"
@@ -59,6 +75,11 @@ def spawn() -> subprocess.Popen:
 
 
 def main() -> None:
+    guard = acquire_single_instance()
+    if guard is None:
+        log(f"已有另一个看门狗在跑（{GUARD_PORT} 被占），这个退出")
+        return
+
     log("看门狗启动")
     proc = spawn()
     dead = 0
